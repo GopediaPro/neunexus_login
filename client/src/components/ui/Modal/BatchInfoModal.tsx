@@ -12,6 +12,7 @@ import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import JSZip from 'jszip';
 import { toast } from 'sonner';
+import { getBatchInfoLatest } from '@/api/order/getBatchInfoAll';
 
 interface BatchInfoModalProps {
   isOpen: boolean;
@@ -39,6 +40,8 @@ export const BatchInfoModal = ({
   const [filterStatus, setFilterStatus] = useState<FilterStatus>('success');
   const [startDate, setStartDate] = useState<Date | null>(null);
   const [endDate, setEndDate] = useState<Date | null>(null);
+  const [latestData, setLatestData] = useState<BatchInfoResponse | null>(null);
+  const [isSearching, setIsSearching] = useState(false);
 
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<DownloadProgress>({
@@ -55,6 +58,8 @@ export const BatchInfoModal = ({
       setFilterStatus('success');
       setStartDate(null);
       setEndDate(null);
+      setLatestData(null);
+      setIsSearching(false);
       setIsDownloading(false);
       setDownloadProgress({
         current: 0,
@@ -66,9 +71,10 @@ export const BatchInfoModal = ({
   }, [isOpen]);
 
   const allBatches = useMemo(() => {
-    if (!batchInfo) return [];
-    return batchInfo.items.flatMap(item => item.data);
-  }, [batchInfo]);
+    const dataToUse = latestData || batchInfo;
+    if (!dataToUse) return [];
+    return dataToUse.items.flatMap(item => item.data);
+  }, [batchInfo, latestData]);
 
   const filteredBatches = useMemo(() => {
     return allBatches.filter(batch => {
@@ -107,7 +113,13 @@ export const BatchInfoModal = ({
       groups[dateKey].push(batch);
     });
     
-    return Object.entries(groups).sort(([a], [b]) => b.localeCompare(a));
+    // Sort groups by date (most recent first) and sort batches within each group by created_at
+    return Object.entries(groups)
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([date, batches]) => [
+        date, 
+        batches.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+      ] as [string, BatchInfoData[]]);
   }, [filteredBatches]);
 
   if (!batchInfo) return null;
@@ -273,13 +285,21 @@ export const BatchInfoModal = ({
     }
   };
 
-  const resetFilters = () => {
-    setFilterFormType('all');
-    setFilterStatus('all');
-    setStartDate(null);
-    setEndDate(null);
-    setSelectedItems(new Set());
+  const handleSearch = async () => {
+    setIsSearching(true);
+    try {
+      const response = await getBatchInfoLatest();
+      setLatestData(response);
+      setSelectedItems(new Set());
+      toast.success('최신 데이터를 가져왔습니다.');
+    } catch (error) {
+      toast.error('데이터를 가져오는 중 오류가 발생했습니다.');
+      console.error('Error fetching latest data:', error);
+    } finally {
+      setIsSearching(false);
+    }
   };
+
 
   const currentFormTypeLabel = FORM_TYPE_OPTIONS.find(option => option.value === filterFormType)?.label || '전체';
   const currentStatusLabel = STATUS_OPTIONS.find(option => option.value === filterStatus)?.label || '전체';
@@ -377,19 +397,43 @@ export const BatchInfoModal = ({
                 </div>
               </div>
 
-              <Button variant="light" onClick={resetFilters} className="h-10 whitespace-nowrap text-text-base-100 border border-stroke-base-300">
-                필터 초기화
+              <Button 
+                variant="light" 
+                onClick={handleSearch} 
+                disabled={isSearching}
+                className="h-10 whitespace-nowrap text-text-base-100 border border-stroke-base-300"
+              >
+                {isSearching ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-t-transparent rounded-full animate-spin mr-2"></div>
+                    검색 중...
+                  </>
+                ) : (
+                  '검색'
+                )}
               </Button>
             </div>
 
             <div className="flex items-center justify-between">
               <div className="text-sm text-text-base-300">
-                총 <span className="font-semibold text-text-base-300">{filteredBatches.length}</span>개의 배치 정보
-                {filteredBatches.length !== batchInfo.total && (
-                  <span className="text-text-base-300 ml-2">
-                    (전체 {batchInfo.total}개 중 필터링됨)
+                {latestData && (
+                  <span className="inline-flex items-center gap-1 px-2 py-1 bg-green-100 text-green-700 text-xs rounded-full mr-2">
+                    <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                    최신 데이터
                   </span>
                 )}
+                총 <span className="font-semibold text-text-base-300">{filteredBatches.length}</span>개의 배치 정보
+                {(() => {
+                  const dataToUse = latestData || batchInfo;
+                  if (dataToUse && filteredBatches.length !== dataToUse.total) {
+                    return (
+                      <span className="text-text-base-300 ml-2">
+                        (전체 {dataToUse.total}개 중 필터링됨)
+                      </span>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
               
               <div className="flex items-center gap-4">
@@ -509,12 +553,12 @@ export const BatchInfoModal = ({
                             <span className="text-text-base-400">{batch.created_by}</span>
                           </div>
                           
-                          {batch.date_from && batch.date_to && (
+                          {batch.created_at && batch.created_at && (
                             <div className="flex">
-                              <span className="text-text-base-400 pr-2 min-w-[80px]">주문 기간:</span>
+                              <span className="text-text-base-400 pr-2 min-w-[80px]">Macro 생성일:</span>
                               <div className="text-text-base-400">
-                                <div>{formatDateTime(batch.date_from)} ~</div>
-                                <div>{formatDateTime(batch.date_to)}</div>
+                                <div>{formatDateTime(batch.created_at)} ~</div>
+                                <div>{formatDateTime(batch.created_at)}</div>
                               </div>
                             </div>
                           )}
